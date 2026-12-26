@@ -1,31 +1,33 @@
-# Textile Management App (Hibernate + HQL + Mapping)
+# Textile Shop Management
+
+A Java 17, Hibernate ORM, Javalin, and MySQL/PostgreSQL textile shop management application.
+
+## Features
+
+- Product, category, customer, and order management
+- Dashboard statistics and low-stock alerts
+- Hibernate/HQL data access
+- Responsive web interface
+- Automatic textile category seeding
 
 ## Requirements
+
 - JDK 17+
 - Maven 3.8+
+- MySQL or PostgreSQL
 
 ## Run
-Open a terminal in this folder and execute:
 
 ```bash
 mvn clean compile exec:java
 ```
 
-The app uses an embedded H2 database, so MySQL installation or credentials are not required. Database files are created in `data/` and records remain available between runs.
+The application starts on `http://localhost:7070`.
 
-## Features
-1. Add textile
-2. List all textiles
-3. Search by ID
-4. Update a textile
-5. Delete a textile
+By default, it connects to MySQL using:
 
-## Where Hibernate concepts are used
-- **Entity mapping:** `Textile.java` uses `@Entity`, `@Table`, `@Id`, `@GeneratedValue`, and `@Column` to map the Java class and fields to the `textiles` database table.
-- **Hibernate configuration:** `HibernateUtil.java` configures the database, registers the annotated entity, and builds a `SessionFactory`.
-- **Sessions and transactions:** `TextileDAO.java` opens Hibernate `Session` objects and uses transactions for insert, update, and delete operations.
-- **HQL:** `from Textile t`, `from Textile t where t.id = :id`, and `delete from Textile t where t.id = :id` are HQL statements. HQL uses the Java entity name and its properties, not raw table/column names.
-- **Layered structure:** Controller -> Service -> DAO -> Hibernate -> H2 database.
-
-## Note
-This version uses H2 so it can run immediately without configuring a local MySQL server. To switch to MySQL, replace the H2 dependency and JDBC properties in `HibernateUtil.java` with the MySQL driver, URL, username, password, and MySQL dialect.
+- Host: `localhost`
+- Port: `3306`
+- Database: `textile_db`
+- User: `root`
+- Password: `pass123`
