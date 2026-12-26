@@ -77,7 +77,7 @@ public class ProductController {
         for (Product p : list) {
             csv.append(p.getId()).append(',')
                     .append(escapeCsv(p.getName())).append(',')
-                    .append(escapeCsv(p.getCategory())).append(',')
+                    .append(escapeCsv(p.getCategory() == null ? "" : p.getCategory().getName())).append(',')
                     .append(p.getPrice()).append(',')
                     .append(p.getQuantity()).append('\n');
         }

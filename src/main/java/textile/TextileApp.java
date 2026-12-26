@@ -8,7 +8,12 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import io.javalin.Javalin;
 import io.javalin.http.staticfiles.Location;
 import io.javalin.json.JavalinJackson;
+import textile.controller.CategoryController;
+import textile.controller.CustomerController;
+import textile.controller.DashboardController;
+import textile.controller.OrderController;
 import textile.controller.ProductController;
+import textile.service.CategoryService;
 import textile.util.HibernateUtil;
 
 public class TextileApp {
@@ -17,6 +22,11 @@ public class TextileApp {
         int port = parsePort(System.getenv("PORT"));
 
         ProductController controller = new ProductController();
+        CategoryController categoryController = new CategoryController();
+        CustomerController customerController = new CustomerController();
+        OrderController orderController = new OrderController();
+        DashboardController dashboardController = new DashboardController();
+        new CategoryService().seedDefaults();
 
         Javalin app = Javalin.create(config -> {
             config.jsonMapper(new JavalinJackson().updateMapper(mapper -> {
@@ -42,6 +52,10 @@ public class TextileApp {
         });
 
         controller.registerRoutes(app);
+        categoryController.registerRoutes(app);
+        customerController.registerRoutes(app);
+        orderController.registerRoutes(app);
+        dashboardController.registerRoutes(app);
 
         app.events(event -> event.serverStopping(HibernateUtil::shutdown));
         Runtime.getRuntime().addShutdownHook(new Thread(HibernateUtil::shutdown));

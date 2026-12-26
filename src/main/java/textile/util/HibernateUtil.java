@@ -3,6 +3,10 @@ package textile.util;
 import org.hibernate.SessionFactory;
 import org.hibernate.cfg.Configuration;
 
+import textile.entity.Category;
+import textile.entity.Customer;
+import textile.entity.Order;
+import textile.entity.OrderItem;
 import textile.entity.Product;
 
 public class HibernateUtil {
@@ -60,6 +64,10 @@ public class HibernateUtil {
             config.setProperty("hibernate.format_sql", "true");
             config.setProperty("hibernate.connection.provider_disables_autocommit", "false");
 
+            config.addAnnotatedClass(Category.class);
+            config.addAnnotatedClass(Customer.class);
+            config.addAnnotatedClass(Order.class);
+            config.addAnnotatedClass(OrderItem.class);
             config.addAnnotatedClass(Product.class);
 
             return config.buildSessionFactory();

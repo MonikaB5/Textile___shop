@@ -8,6 +8,7 @@ import org.hibernate.Session;
 import org.hibernate.Transaction;
 import org.hibernate.query.Query;
 
+import textile.entity.Category;
 import textile.entity.Product;
 import textile.util.HibernateUtil;
 
@@ -28,7 +29,7 @@ public class ProductDAO {
 
     public List<Product> getAll() {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
-            return session.createQuery("FROM Product p ORDER BY p.id", Product.class).getResultList();
+            return session.createQuery("FROM Product p LEFT JOIN FETCH p.category ORDER BY p.id", Product.class).getResultList();
         } catch (Exception e) {
             throw new RuntimeException("Failed to fetch products: " + e.getMessage(), e);
         }
@@ -36,7 +37,7 @@ public class ProductDAO {
 
     public Product getById(int id) {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
-            return session.createQuery("FROM Product p WHERE p.id = :id", Product.class)
+            return session.createQuery("FROM Product p LEFT JOIN FETCH p.category WHERE p.id = :id", Product.class)
                     .setParameter("id", id)
                     .uniqueResult();
         } catch (Exception e) {
@@ -44,18 +45,18 @@ public class ProductDAO {
         }
     }
 
-    public List<Product> search(String name, String category, Double minPrice, Double maxPrice, String sort) {
+    public List<Product> search(String name, String categoryName, Double minPrice, Double maxPrice, String sort) {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
-            StringBuilder hql = new StringBuilder("FROM Product p WHERE 1=1");
+            StringBuilder hql = new StringBuilder("FROM Product p LEFT JOIN FETCH p.category WHERE 1=1");
             Map<String, Object> params = new HashMap<>();
 
             if (name != null && !name.isBlank()) {
                 hql.append(" AND lower(p.name) LIKE lower(:name)");
                 params.put("name", "%" + name.trim() + "%");
             }
-            if (category != null && !category.isBlank()) {
-                hql.append(" AND lower(p.category) = lower(:category)");
-                params.put("category", category.trim());
+            if (categoryName != null && !categoryName.isBlank()) {
+                hql.append(" AND lower(p.category.name) = lower(:category)");
+                params.put("category", categoryName.trim());
             }
             if (minPrice != null) {
                 hql.append(" AND p.price >= :minPrice");
@@ -80,22 +81,18 @@ public class ProductDAO {
         return search(name, null, null, null, "id_asc");
     }
 
-    public List<Product> filterByCategory(String category) {
-        return search(null, category, null, null, "id_asc");
+    public List<Product> filterByCategory(String categoryName) {
+        return search(null, categoryName, null, null, "id_asc");
     }
 
     public List<Product> findByPriceRange(double minPrice, double maxPrice) {
         return search(null, null, minPrice, maxPrice, "price_asc");
     }
 
-    public List<Product> findByMaxPrice(double maxPrice) {
-        return search(null, null, null, maxPrice, "price_asc");
-    }
-
     public List<Product> findLowStock(int threshold) {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
             return session.createQuery(
-                    "FROM Product p WHERE p.quantity <= :threshold ORDER BY p.quantity ASC",
+                    "FROM Product p LEFT JOIN FETCH p.category WHERE p.quantity <= :threshold ORDER BY p.quantity ASC",
                     Product.class)
                     .setParameter("threshold", threshold)
                     .getResultList();
@@ -104,12 +101,9 @@ public class ProductDAO {
         }
     }
 
-    public List<String> getDistinctCategories() {
+    public List<Category> getCategories() {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
-            return session.createQuery(
-                    "SELECT DISTINCT p.category FROM Product p ORDER BY p.category",
-                    String.class)
-                    .getResultList();
+            return session.createQuery("FROM Category c ORDER BY c.name", Category.class).getResultList();
         } catch (Exception e) {
             throw new RuntimeException("Failed to fetch categories: " + e.getMessage(), e);
         }
@@ -118,8 +112,8 @@ public class ProductDAO {
     public List<Object[]> getCategoryOverview() {
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
             return session.createQuery(
-                    "SELECT p.category, COUNT(p), COALESCE(SUM(p.quantity), 0), COALESCE(SUM(p.price * p.quantity), 0) "
-                            + "FROM Product p GROUP BY p.category ORDER BY p.category",
+                    "SELECT c.name, COUNT(p), COALESCE(SUM(p.quantity), 0), COALESCE(SUM(p.price * p.quantity), 0) "
+                            + "FROM Category c LEFT JOIN c.products p GROUP BY c.name ORDER BY c.name",
                     Object[].class)
                     .getResultList();
         } catch (Exception e) {
@@ -181,11 +175,14 @@ public class ProductDAO {
         Transaction tx = null;
         try (Session session = HibernateUtil.getSessionFactory().openSession()) {
             tx = session.beginTransaction();
-            int result = session.createMutationQuery("DELETE FROM Product p WHERE p.id = :id")
-                    .setParameter("id", id)
-                    .executeUpdate();
+            Product product = session.get(Product.class, id);
+            if (product == null) {
+                tx.rollback();
+                return false;
+            }
+            session.remove(product);
             tx.commit();
-            return result > 0;
+            return true;
         } catch (Exception e) {
             rollback(tx);
             throw new RuntimeException("Failed to delete product: " + e.getMessage(), e);

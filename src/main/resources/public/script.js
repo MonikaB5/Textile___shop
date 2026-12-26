@@ -1,372 +1,325 @@
-const API = "/api/products";
-const LOW_STOCK_THRESHOLD = 10;
+const API = "";
 
-async function apiRequest(url, options = {}) {
-    const config = Object.assign({ headers: { "Content-Type": "application/json" } }, options);
-    let response;
-    try {
-        response = await fetch(url, config);
-    } catch (err) {
-        throw new Error("Cannot connect to server");
-    }
-    const text = await response.text();
-    let data = null;
-    if (text) {
-        try {
-            data = JSON.parse(text);
-        } catch (err) {
-            data = { error: text };
-        }
-    }
-    if (!response.ok) {
-        throw new Error((data && data.error) || "Request failed (" + response.status + ")");
-    }
-    return data;
+let debounceTimer;
+function debounce(fn, ms) {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(fn, ms);
 }
 
-function notify(message, type) {
-    const container = document.getElementById("notifications");
-    if (!container) return;
-    const toast = document.createElement("div");
-    toast.className = "toast " + (type === "error" ? "error" : "success");
-    toast.textContent = message;
-    container.appendChild(toast);
-    setTimeout(() => toast.remove(), 4000);
+function toast(message, type = "success") {
+  const el = document.getElementById("toast");
+  el.textContent = message;
+  el.style.background = type === "success" ? "#15803d" : "#dc2626";
+  el.style.display = "block";
+  setTimeout(() => { el.style.display = "none"; }, 3000);
 }
 
-function escapeHtml(value) {
-    return String(value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
+async function request(path, opts = {}) {
+  const res = await fetch(API + path, {
+    headers: { "Content-Type": "application/json", ...opts.headers },
+    ...opts,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || "Request failed");
+  }
+  if (res.status === 204) return null;
+  return res.json();
 }
 
-function formatMoney(value) {
-    return Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function loadSection(name) {
+  document.querySelectorAll(".nav-link").forEach(a => a.classList.remove("active"));
+  const active = document.querySelector(`[data-section="${name}"]`);
+  if (active) active.classList.add("active");
+  document.querySelectorAll(".section").forEach(s => s.classList.remove("active"));
+  document.getElementById(name).classList.add("active");
+  document.getElementById("page-title").textContent = name.charAt(0).toUpperCase() + name.slice(1);
+  if (name === "dashboard") loadDashboard();
+  if (name === "products") loadProducts();
+  if (name === "categories") loadCategories();
+  if (name === "customers") loadCustomers();
+  if (name === "orders") loadOrders();
 }
 
-function stockBadge(qty) {
-    if (qty <= 0) return '<span class="badge badge-out">Out of stock</span>';
-    if (qty <= LOW_STOCK_THRESHOLD) return '<span class="badge badge-low">Low stock</span>';
-    return '<span class="badge badge-ok">In stock</span>';
-}
-
-function setupSidebar() {
-    const toggle = document.getElementById("menuToggle");
-    const sidebar = document.getElementById("sidebar");
-    if (toggle && sidebar) {
-        toggle.addEventListener("click", () => sidebar.classList.toggle("open"));
-    }
-}
-
-async function loadCategories() {
-    try {
-        const categories = await apiRequest(API + "/categories");
-        window.__categories = categories;
-        const options = document.getElementById("categoryOptions");
-        if (options) {
-            options.innerHTML = categories.map(c => '<option value="' + escapeHtml(c) + '"></option>').join("");
-        }
-        const select = document.getElementById("filterCategory");
-        if (select) {
-            const current = select.value;
-            select.innerHTML = '<option value="">All categories</option>' +
-                categories.map(c => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + '</option>').join("");
-            select.value = current;
-        }
-    } catch (err) {
-        notify(err.message, "error");
-    }
-}
-
-function validateProduct(product) {
-    if (!product.name || !product.name.trim()) throw new Error("Name is required");
-    if (!product.category || !product.category.trim()) throw new Error("Category is required");
-    if (!isFinite(product.price) || product.price < 0) throw new Error("Price must be >= 0");
-    if (!isFinite(product.quantity) || product.quantity < 0 || !Number.isInteger(Number(product.quantity))) {
-        throw new Error("Quantity must be a non-negative integer");
-    }
-}
-
-function renderCategoryChart(stats) {
-    const chart = document.getElementById("categoryChart");
-    const list = stats.categoryOverview || [];
-    document.getElementById("categoryCount").textContent = list.length + " categories";
-    if (list.length === 0) {
-        chart.innerHTML = '<div class="empty">No categories yet</div>';
-        return;
-    }
-    const max = Math.max.apply(null, list.map(c => c.count));
-    chart.innerHTML = list.map(c =>
-        '<div class="chart-row">' +
-        '<span class="chart-label" title="' + escapeHtml(c.category) + '">' + escapeHtml(c.category) + '</span>' +
-        '<div class="chart-track"><div class="chart-bar" style="width:' + Math.round((c.count / max) * 100) + '%"></div></div>' +
-        '<span class="chart-count">' + c.count + '</span>' +
-        '</div>'
-    ).join("");
-}
-
-function renderLowStock(products) {
-    const list = document.getElementById("lowStockList");
-    if (!products || products.length === 0) {
-        list.innerHTML = '<div class="empty">All products are well stocked</div>';
-        return;
-    }
-    list.innerHTML = products.map(p =>
-        '<div class="alert-item"><div><strong>' + escapeHtml(p.name) + '</strong>' +
-        '<small>' + escapeHtml(p.category) + ' &middot; #' + p.id + '</small></div>' +
-        '<span class="qty-pill">' + p.quantity + ' left</span></div>'
-    ).join("");
-}
+document.querySelectorAll(".nav-link").forEach(a => {
+  a.addEventListener("click", (e) => { e.preventDefault(); loadSection(a.dataset.section); });
+});
 
 async function loadDashboard() {
-    setupSidebar();
-    try {
-        const [stats, products, lowStock] = await Promise.all([
-            apiRequest(API + "/stats"),
-            apiRequest(API + "?sort=id_desc"),
-            apiRequest(API + "/low-stock")
-        ]);
-        document.getElementById("totalProducts").textContent = stats.totalProducts;
-        document.getElementById("totalStock").textContent = stats.totalStock;
-        document.getElementById("totalValue").textContent = formatMoney(stats.totalInventoryValue);
-        document.getElementById("lowStockCount").textContent = stats.lowStockCount;
-
-        renderCategoryChart(stats);
-        renderLowStock(lowStock);
-
-        const categoryBody = document.getElementById("categoryBody");
-        if (stats.categoryOverview.length === 0) {
-            categoryBody.innerHTML = '<tr><td colspan="4" class="empty">No products yet</td></tr>';
-        } else {
-            categoryBody.innerHTML = stats.categoryOverview.map(c =>
-                '<tr><td class="name-cell">' + escapeHtml(c.category) + '</td><td>' + c.count +
-                '</td><td>' + c.stock + '</td><td>' + formatMoney(c.value) + '</td></tr>'
-            ).join("");
-        }
-
-        const recentBody = document.getElementById("recentBody");
-        const recent = products.slice(0, 6);
-        if (recent.length === 0) {
-            recentBody.innerHTML = '<tr><td colspan="6" class="empty">No products yet</td></tr>';
-        } else {
-            recentBody.innerHTML = recent.map(p =>
-                '<tr><td>' + p.id + '</td><td class="name-cell">' + escapeHtml(p.name) + '</td><td>' +
-                escapeHtml(p.category) + '</td><td>' + formatMoney(p.price) + '</td><td>' + p.quantity +
-                '</td><td>' + stockBadge(p.quantity) + '</td></tr>'
-            ).join("");
-        }
-    } catch (err) {
-        notify(err.message, "error");
-    }
+  try {
+    const stats = await request("/api/dashboard/stats");
+    setText("stat-total-products", stats.totalProducts);
+    setText("stat-total-customers", stats.totalCustomers);
+    setText("stat-total-orders", stats.totalOrders);
+    setText("stat-available-stock", stats.availableStock);
+    setText("stat-total-sales", (stats.totalSales || 0).toFixed(2));
+    setText("stat-low-stock", stats.lowStockCount);
+    const low = await request("/api/dashboard/low-stock");
+    renderLowStock(low);
+  } catch (e) { toast(e.message, "error"); }
 }
 
-function buildFilterUrl() {
-    const params = new URLSearchParams();
-    const name = document.getElementById("searchName").value.trim();
-    const category = document.getElementById("filterCategory").value.trim();
-    const min = document.getElementById("minPrice").value.trim();
-    const max = document.getElementById("maxPrice").value.trim();
-    const sort = document.getElementById("sortBy").value;
-    if (name) params.set("name", name);
-    if (category) params.set("category", category);
-    if (min) params.set("minPrice", min);
-    if (max) params.set("maxPrice", max);
-    if (sort) params.set("sort", sort);
-    const query = params.toString();
-    return API + (query ? "?" + query : "");
-}
+function setText(id, value) { const el = document.getElementById(id); if (el) el.textContent = value ?? "-"; }
 
-function renderProducts(products) {
-    window.__products = products;
-    const body = document.getElementById("productBody");
-    document.getElementById("resultCount").textContent = products.length + " products";
-    if (products.length === 0) {
-        body.innerHTML = '<tr><td colspan="8" class="empty">No products found</td></tr>';
-        return;
-    }
-    body.innerHTML = products.map(p =>
-        '<tr>' +
-        '<td><input type="checkbox" class="row-check" value="' + p.id + '"></td>' +
-        '<td>' + p.id + '</td>' +
-        '<td class="name-cell">' + escapeHtml(p.name) + '</td>' +
-        '<td>' + escapeHtml(p.category) + '</td>' +
-        '<td>' + formatMoney(p.price) + '</td>' +
-        '<td>' + p.quantity + '</td>' +
-        '<td>' + stockBadge(p.quantity) + '</td>' +
-        '<td>' +
-        '<button class="btn btn-edit btn-sm" data-edit="' + p.id + '">Edit</button> ' +
-        '<button class="btn btn-danger btn-sm" data-delete="' + p.id + '">Delete</button>' +
-        '</td></tr>'
-    ).join("");
-
-    body.querySelectorAll("[data-edit]").forEach(btn =>
-        btn.addEventListener("click", () => openEditModal(Number(btn.dataset.edit))));
-    body.querySelectorAll("[data-delete]").forEach(btn =>
-        btn.addEventListener("click", () => deleteProduct(Number(btn.dataset.delete))));
-    body.querySelectorAll(".row-check").forEach(cb =>
-        cb.addEventListener("change", updateBulkButton));
-    document.getElementById("selectAll").checked = false;
-    updateBulkButton();
-}
-
-function selectedIds() {
-    return Array.from(document.querySelectorAll(".row-check:checked")).map(cb => Number(cb.value));
-}
-
-function updateBulkButton() {
-    const btn = document.getElementById("bulkDelete");
-    if (btn) btn.disabled = selectedIds().length === 0;
+async function renderLowStock(list) {
+  const tbody = document.querySelector("#low-stock-table tbody");
+  tbody.innerHTML = "";
+  (list || []).forEach(p => {
+    tbody.innerHTML += `<tr><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category ? p.category.name : "-")}</td><td>${p.quantity}</td><td>${p.price}</td></tr>`;
+  });
 }
 
 async function loadProducts() {
-    try {
-        const products = await apiRequest(buildFilterUrl());
-        renderProducts(products);
-    } catch (err) {
-        notify(err.message, "error");
-    }
+  try {
+    const q = document.getElementById("product-search").value;
+    const params = new URLSearchParams(q ? { name: q } : {}).toString();
+    const list = await request("/api/products?" + params);
+    renderProducts(list);
+    await loadCategoryOptions("product-category");
+  } catch (e) { toast(e.message, "error"); }
 }
 
-function openEditModal(id) {
-    const product = (window.__products || []).find(p => p.id === id);
-    if (!product) return;
-    document.getElementById("editId").value = product.id;
-    document.getElementById("editName").value = product.name;
-    document.getElementById("editCategory").value = product.category;
-    document.getElementById("editPrice").value = product.price;
-    document.getElementById("editQuantity").value = product.quantity;
-    document.getElementById("editModal").classList.add("open");
+function renderProducts(list) {
+  const tbody = document.querySelector("#products-table tbody");
+  tbody.innerHTML = "";
+  (list || []).forEach(p => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${p.id}</td>
+        <td>${escapeHtml(p.name)}</td>
+        <td>${escapeHtml(p.category ? p.category.name : "-")}</td>
+        <td>${p.price}</td>
+        <td>${p.quantity}</td>
+        <td>
+          <button class="btn" onclick="editProduct(${p.id}, '${escapeHtml(p.name)}', ${p.category ? p.category.id : ''}, ${p.price}, ${p.quantity})">Edit</button>
+          <button class="btn btn-danger" onclick="deleteProduct(${p.id})">Delete</button>
+        </td>
+      </tr>`;
+  });
+}
+
+async function loadCategories() {
+  try {
+    const list = await request("/api/categories");
+    renderCategories(list);
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function renderCategories(list) {
+  const tbody = document.querySelector("#categories-table tbody");
+  tbody.innerHTML = "";
+  (list || []).forEach(c => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${c.id}</td>
+        <td>${escapeHtml(c.name)}</td>
+        <td>${escapeHtml(c.description)}</td>
+        <td>
+          <button class="btn" onclick="editCategory(${c.id}, '${escapeHtml(c.name)}', '${escapeHtml(c.description)}')">Edit</button>
+          <button class="btn btn-danger" onclick="deleteCategory(${c.id})">Delete</button>
+        </td>
+      </tr>`;
+  });
+}
+
+async function loadCustomers() {
+  try {
+    const list = await request("/api/customers");
+    renderCustomers(list);
+    await loadCategoryOptions("order-customer", true);
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function renderCustomers(list) {
+  const tbody = document.querySelector("#customers-table tbody");
+  tbody.innerHTML = "";
+  (list || []).forEach(c => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${c.id}</td>
+        <td>${escapeHtml(c.name)}</td>
+        <td>${escapeHtml(c.email)}</td>
+        <td>${escapeHtml(c.phone)}</td>
+        <td>${escapeHtml(c.address)}</td>
+        <td>
+          <button class="btn" onclick="editCustomer(${c.id}, '${escapeHtml(c.name)}', '${escapeHtml(c.email)}', '${escapeHtml(c.phone)}', '${escapeHtml(c.address)}')">Edit</button>
+          <button class="btn btn-danger" onclick="deleteCustomer(${c.id})">Delete</button>
+        </td>
+      </tr>`;
+  });
+}
+
+async function loadOrders() {
+  try {
+    const list = await request("/api/orders");
+    renderOrders(list);
+    await loadCategoryOptions("order-customer", true);
+  } catch (e) { toast(e.message, "error"); }
+}
+
+function renderOrders(list) {
+  const tbody = document.querySelector("#orders-table tbody");
+  tbody.innerHTML = "";
+  (list || []).forEach(o => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${o.id}</td>
+        <td>${escapeHtml(o.customer ? o.customer.name : "-")}</td>
+        <td>${o.status}</td>
+        <td>${o.totalAmount}</td>
+        <td>${o.orderDate ? o.orderDate.slice(0,16) : "-"}</td>
+        <td>
+          <button class="btn" onclick="viewOrder(${o.id})">View</button>
+          <select onchange="updateOrderStatus(${o.id}, this.value)"><option value="PENDING" ${o.status==="PENDING"?"selected":""}>PENDING</option><option value="SHIPPED" ${o.status==="SHIPPED"?"selected":""}>SHIPPED</option><option value="DELIVERED" ${o.status==="DELIVERED"?"selected":""}>DELIVERED</option><option value="CANCELLED" ${o.status==="CANCELLED"?"selected":""}>CANCELLED</option></select>
+          <button class="btn btn-danger" onclick="deleteOrder(${o.id})">Delete</button>
+        </td>
+      </tr>`;
+  });
+}
+
+async function loadCategoryOptions(selectId, asCustomers = false) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const isProduct = selectId === "product-category";
+  try {
+    const list = await request(isProduct ? "/api/categories" : "/api/customers");
+    sel.innerHTML = "";
+    (list || []).forEach(item => {
+      sel.innerHTML += `<option value="${item.id}">${escapeHtml(isProduct ? item.name : item.name)}</option>`;
+    });
+  } catch (e) {}
+}
+
+function escapeHtml(t) { return String(t ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" })[c]); }
+
+function openProductModal() {
+  document.getElementById("product-form").reset();
+  document.getElementById("product-id").value = "";
+  loadCategoryOptions("product-category");
+  document.getElementById("product-modal").style.display = "flex";
+}
+function closeModal(id) { document.getElementById(id).style.display = "none"; }
+
+async function saveProduct(e) {
+  e.preventDefault();
+  const id = document.getElementById("product-id").value;
+  const body = {
+    name: document.getElementById("product-name").value,
+    category: { id: parseInt(document.getElementById("product-category").value) },
+    price: parseFloat(document.getElementById("product-price").value),
+    quantity: parseInt(document.getElementById("product-quantity").value),
+  };
+  try {
+    if (id) await request("/api/products/" + id, { method: "PUT", body: JSON.stringify(body) });
+    else await request("/api/products", { method: "POST", body: JSON.stringify(body) });
+    closeModal("product-modal");
+    toast("Product saved");
+    loadProducts();
+    loadDashboard();
+  } catch (err) { toast(err.message, "error"); }
+}
+
+function editProduct(id, name, catId, price, qty) {
+  document.getElementById("product-id").value = id;
+  document.getElementById("product-name").value = name;
+  document.getElementById("product-category").value = catId;
+  document.getElementById("product-price").value = price;
+  document.getElementById("product-quantity").value = qty;
+  document.getElementById("product-modal").style.display = "flex";
 }
 
 async function deleteProduct(id) {
-    if (!confirm("Delete product #" + id + "?")) return;
-    try {
-        await apiRequest(API + "/" + id, { method: "DELETE" });
-        notify("Product deleted successfully", "success");
-        await Promise.all([loadProducts(), loadCategories()]);
-    } catch (err) {
-        notify(err.message, "error");
-    }
+  if (!confirm("Delete this product?")) return;
+  try {
+    await request("/api/products/" + id, { method: "DELETE" });
+    toast("Deleted");
+    loadProducts();
+    loadDashboard();
+  } catch (err) { toast(err.message, "error"); }
 }
 
-async function deleteSelected() {
-    const ids = selectedIds();
-    if (ids.length === 0 || !confirm("Delete " + ids.length + " selected products?")) return;
-    try {
-        const result = await apiRequest(API + "/bulk", {
-            method: "DELETE",
-            body: JSON.stringify({ ids })
-        });
-        notify(result.deleted + " products deleted", "success");
-        await Promise.all([loadProducts(), loadCategories()]);
-    } catch (err) {
-        notify(err.message, "error");
-    }
+async function saveCategory(e) {
+  e.preventDefault();
+  const id = document.getElementById("category-id").value;
+  const body = { name: document.getElementById("category-name").value, description: document.getElementById("category-description").value };
+  try {
+    if (id) await request("/api/categories/" + id, { method: "PUT", body: JSON.stringify(body) });
+    else await request("/api/categories", { method: "POST", body: JSON.stringify(body) });
+    closeModal("category-modal");
+    toast("Category saved");
+    loadCategories();
+    loadProducts();
+  } catch (err) { toast(err.message, "error"); }
+}
+function openCategoryModal() { document.getElementById("category-form").reset(); document.getElementById("category-id").value = ""; document.getElementById("category-modal").style.display = "flex"; }
+function editCategory(id, name, desc) { document.getElementById("category-id").value = id; document.getElementById("category-name").value = name; document.getElementById("category-description").value = desc; document.getElementById("category-modal").style.display = "flex"; }
+async function deleteCategory(id) { if (!confirm("Delete category?")) return; try { await request("/api/categories/" + id, { method: "DELETE" }); toast("Deleted"); loadCategories(); loadProducts(); } catch (err) { toast(err.message, "error"); } }
+
+async function saveCustomer(e) {
+  e.preventDefault();
+  const id = document.getElementById("customer-id").value;
+  const body = { name: document.getElementById("customer-name").value, email: document.getElementById("customer-email").value, phone: document.getElementById("customer-phone").value, address: document.getElementById("customer-address").value };
+  try {
+    if (id) await request("/api/customers/" + id, { method: "PUT", body: JSON.stringify(body) });
+    else await request("/api/customers", { method: "POST", body: JSON.stringify(body) });
+    closeModal("customer-modal");
+    toast("Customer saved");
+    loadCustomers();
+    loadDashboard();
+  } catch (err) { toast(err.message, "error"); }
+}
+function openCustomerModal() { document.getElementById("customer-form").reset(); document.getElementById("customer-id").value = ""; document.getElementById("customer-modal").style.display = "flex"; }
+function editCustomer(id, name, email, phone, address) { document.getElementById("customer-id").value = id; document.getElementById("customer-name").value = name; document.getElementById("customer-email").value = email; document.getElementById("customer-phone").value = phone; document.getElementById("customer-address").value = address; document.getElementById("customer-modal").style.display = "flex"; }
+async function deleteCustomer(id) { if (!confirm("Delete customer?")) return; try { await request("/api/customers/" + id, { method: "DELETE" }); toast("Deleted"); loadCustomers(); loadDashboard(); } catch (err) { toast(err.message, "error"); } }
+
+async function saveOrder(e) {
+  e.preventDefault();
+  const customerId = document.getElementById("order-customer").value;
+  const items = [];
+  document.querySelectorAll(".order-item-row").forEach(row => {
+    const pid = row.querySelector(".item-product").value;
+    const qty = row.querySelector(".item-qty").value;
+    items.push({ productId: parseInt(pid), quantity: parseInt(qty) });
+  });
+  try {
+    await request("/api/orders", { method: "POST", body: JSON.stringify({ customerId, items }) });
+    closeModal("order-modal");
+    toast("Order created");
+    loadOrders();
+    loadDashboard();
+    loadProducts();
+  } catch (err) { toast(err.message, "error"); }
+}
+function openOrderModal() {
+  document.getElementById("order-form").reset();
+  document.getElementById("order-items").innerHTML = `<div class="order-item-row"><select class="item-product" required></select><input type="number" class="item-qty" min="1" required placeholder="Qty"><button type="button" class="btn btn-danger" onclick="removeOrderItem(this)">Remove</button></div>`;
+  document.getElementById("order-modal").style.display = "flex";
+  loadCategoryOptions("order-customer", true);
+  const sel = document.querySelector("#order-items .item-product");
+  request("/api/products").then(list => {
+    sel.innerHTML = (list || []).map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${p.quantity} left)</option>`).join("");
+  });
+}
+function addOrderItem() {
+  const div = document.createElement("div");
+  div.className = "order-item-row";
+  div.innerHTML = `<select class="item-product" required></select><input type="number" class="item-qty" min="1" required placeholder="Qty"><button type="button" class="btn btn-danger" onclick="removeOrderItem(this)">Remove</button>`;
+  request("/api/products").then(list => {
+    div.querySelector(".item-product").innerHTML = (list || []).map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${p.quantity} left)</option>`).join("");
+  });
+  document.getElementById("order-items").appendChild(div);
+}
+function removeOrderItem(btn) {
+  const rows = document.querySelectorAll(".order-item-row");
+  if (rows.length > 1) btn.closest(".order-item-row").remove();
+}
+async function updateOrderStatus(id, status) { try { await request("/api/orders/" + id + "/status", { method: "PUT", body: JSON.stringify({ status }) }); toast("Status updated"); loadOrders(); } catch (err) { toast(err.message, "error"); } }
+async function deleteOrder(id) { if (!confirm("Delete order?")) return; try { await request("/api/orders/" + id, { method: "DELETE" }); toast("Deleted"); loadOrders(); loadDashboard(); } catch (err) { toast(err.message, "error"); } }
+async function viewOrder(id) {
+  try {
+    const o = await request("/api/orders/" + id);
+    alert("Order #" + o.id + "\nCustomer: " + (o.customer ? o.customer.name : "-") + "\nStatus: " + o.status + "\nTotal: " + o.totalAmount + "\nItems: " + (o.items || []).map(i => i.product.name + " x" + i.quantity).join(", "));
+  } catch (err) { toast(err.message, "error"); }
 }
 
-async function initProductsPage() {
-    setupSidebar();
-    window.__products = [];
-
-    document.getElementById("applyFilters").addEventListener("click", loadProducts);
-    ["searchName", "filterCategory", "minPrice", "maxPrice", "sortBy"].forEach(id => {
-        document.getElementById(id).addEventListener("keydown", e => {
-            if (e.key === "Enter") loadProducts();
-        });
-    });
-    document.getElementById("sortBy").addEventListener("change", loadProducts);
-
-    document.getElementById("clearFilters").addEventListener("click", () => {
-        document.getElementById("searchName").value = "";
-        document.getElementById("filterCategory").value = "";
-        document.getElementById("minPrice").value = "";
-        document.getElementById("maxPrice").value = "";
-        document.getElementById("sortBy").value = "id_asc";
-        loadProducts();
-    });
-
-    document.getElementById("selectAll").addEventListener("change", e => {
-        document.querySelectorAll(".row-check").forEach(cb => { cb.checked = e.target.checked; });
-        updateBulkButton();
-    });
-    document.getElementById("bulkDelete").addEventListener("click", deleteSelected);
-
-    document.getElementById("cancelEdit").addEventListener("click", () =>
-        document.getElementById("editModal").classList.remove("open"));
-
-    document.getElementById("editForm").addEventListener("submit", async e => {
-        e.preventDefault();
-        const product = {
-            name: document.getElementById("editName").value.trim(),
-            category: document.getElementById("editCategory").value.trim(),
-            price: Number(document.getElementById("editPrice").value),
-            quantity: Number(document.getElementById("editQuantity").value)
-        };
-        try {
-            validateProduct(product);
-            const id = document.getElementById("editId").value;
-            await apiRequest(API + "/" + id, { method: "PUT", body: JSON.stringify(product) });
-            document.getElementById("editModal").classList.remove("open");
-            notify("Product updated successfully", "success");
-            await Promise.all([loadProducts(), loadCategories()]);
-        } catch (err) {
-            notify(err.message, "error");
-        }
-    });
-
-    await Promise.all([loadCategories(), loadProducts()]);
-}
-
-function updatePreview() {
-    const name = document.getElementById("name").value.trim() || "Product name";
-    const category = document.getElementById("category").value.trim() || "Category";
-    const price = Number(document.getElementById("price").value) || 0;
-    const qty = Number(document.getElementById("quantity").value) || 0;
-    document.getElementById("previewName").textContent = name;
-    document.getElementById("previewCategory").textContent = category;
-    document.getElementById("previewPrice").textContent = formatMoney(price);
-    document.getElementById("previewQuantity").textContent = qty;
-    document.getElementById("previewValue").textContent = formatMoney(price * qty);
-    const status = document.getElementById("previewStatus");
-    if (qty <= 0) {
-        status.textContent = "Out of stock";
-        status.style.background = "#fee2e2";
-        status.style.color = "#991b1b";
-    } else if (qty <= LOW_STOCK_THRESHOLD) {
-        status.textContent = "Low stock";
-        status.style.background = "#fef3c7";
-        status.style.color = "#92400e";
-    } else {
-        status.textContent = "In stock";
-        status.style.background = "#d1fae5";
-        status.style.color = "#065f46";
-    }
-}
-
-async function initAddProductPage() {
-    setupSidebar();
-    await loadCategories();
-    ["name", "category", "price", "quantity"].forEach(id =>
-        document.getElementById(id).addEventListener("input", updatePreview));
-    document.getElementById("addForm").addEventListener("submit", async e => {
-        e.preventDefault();
-        const product = {
-            name: document.getElementById("name").value,
-            category: document.getElementById("category").value,
-            price: Number(document.getElementById("price").value),
-            quantity: Number(document.getElementById("quantity").value)
-        };
-        try {
-            validateProduct(product);
-            await apiRequest(API, { method: "POST", body: JSON.stringify(product) });
-            notify("Product added successfully", "success");
-            e.target.reset();
-            updatePreview();
-            await loadCategories();
-        } catch (err) {
-            notify(err.message, "error");
-        }
-    });
-}
+loadSection("dashboard");

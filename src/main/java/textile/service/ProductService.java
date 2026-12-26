@@ -6,7 +6,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import textile.dao.CategoryDAO;
 import textile.dao.ProductDAO;
+import textile.entity.Category;
 import textile.entity.Product;
 
 public class ProductService {
@@ -14,6 +16,7 @@ public class ProductService {
     public static final int LOW_STOCK_THRESHOLD = 10;
 
     private final ProductDAO dao = new ProductDAO();
+    private final CategoryDAO categoryDao = new CategoryDAO();
 
     public List<Product> getAll(String sort) {
         return dao.search(null, null, null, null, sort);
@@ -30,7 +33,7 @@ public class ProductService {
         return product;
     }
 
-    public List<Product> search(String name, String category, Double minPrice, Double maxPrice, String sort) {
+    public List<Product> search(String name, String categoryName, Double minPrice, Double maxPrice, String sort) {
         if (minPrice != null && minPrice < 0) {
             throw new IllegalArgumentException("Minimum price must be >= 0");
         }
@@ -40,7 +43,7 @@ public class ProductService {
         if (minPrice != null && maxPrice != null && minPrice > maxPrice) {
             throw new IllegalArgumentException("Minimum price cannot exceed maximum price");
         }
-        return dao.search(name, category, minPrice, maxPrice, sort);
+        return dao.search(name, categoryName, minPrice, maxPrice, sort);
     }
 
     public List<Product> searchByName(String name) {
@@ -50,11 +53,11 @@ public class ProductService {
         return dao.searchByName(name);
     }
 
-    public List<Product> filterByCategory(String category) {
-        if (category == null || category.isBlank()) {
+    public List<Product> filterByCategory(String categoryName) {
+        if (categoryName == null || categoryName.isBlank()) {
             throw new IllegalArgumentException("Category is required");
         }
-        return dao.filterByCategory(category);
+        return dao.filterByCategory(categoryName);
     }
 
     public List<Product> findByPriceRange(Double minPrice, Double maxPrice) {
@@ -77,12 +80,19 @@ public class ProductService {
         return dao.findLowStock(LOW_STOCK_THRESHOLD);
     }
 
-    public List<String> getCategories() {
-        return dao.getDistinctCategories();
+    public List<Category> getCategories() {
+        return dao.getCategories();
     }
 
     public Product create(Product product) {
         validate(product);
+        if (product.getCategory() != null && product.getCategory().getId() > 0) {
+            Category managed = categoryDao.getById(product.getCategory().getId());
+            if (managed == null) {
+                throw new IllegalArgumentException("Category not found");
+            }
+            product.setCategory(managed);
+        }
         return dao.save(product);
     }
 
@@ -146,11 +156,14 @@ public class ProductService {
         if (product.getName().trim().length() > 100) {
             throw new IllegalArgumentException("Product name cannot exceed 100 characters");
         }
-        if (product.getCategory() == null || product.getCategory().trim().isEmpty()) {
+        if (product.getCategory() != null && product.getCategory().getId() > 0) {
+            // category referenced by id; name will be loaded from DB
+        } else if (product.getCategory() == null || product.getCategory().getName() == null || product.getCategory().getName().trim().isEmpty()) {
             throw new IllegalArgumentException("Category is required");
         }
-        if (product.getCategory().trim().length() > 80) {
-            throw new IllegalArgumentException("Category cannot exceed 80 characters");
+        product.setName(product.getName().trim());
+        if (product.getCategory() != null && product.getCategory().getName() != null) {
+            product.getCategory().setName(product.getCategory().getName().trim());
         }
         if (product.getPrice() < 0) {
             throw new IllegalArgumentException("Price must be >= 0");
@@ -158,7 +171,5 @@ public class ProductService {
         if (product.getQuantity() < 0) {
             throw new IllegalArgumentException("Quantity must be >= 0");
         }
-        product.setName(product.getName().trim());
-        product.setCategory(product.getCategory().trim());
     }
 }
