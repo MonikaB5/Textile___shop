@@ -19,7 +19,9 @@ public class HibernateUtil {
 
             String databaseUrl = env("DATABASE_URL");
             boolean postgres = databaseUrl != null
-                    && (databaseUrl.startsWith("postgres:") || databaseUrl.startsWith("postgresql:"));
+                    && (databaseUrl.startsWith("postgres:")
+                            || databaseUrl.startsWith("postgresql:")
+                            || databaseUrl.startsWith("jdbc:postgresql:"));
 
             if (postgres) {
                 if (databaseUrl.startsWith("postgres:")) {
