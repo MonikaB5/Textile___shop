@@ -2,6 +2,7 @@ services:
   - type: web
     name: textile-app
     runtime: docker
+    plan: free
     repo: https://github.com/MonikaB5/Textile___shop
     branch: main
     dockerfilePath: ./Dockerfile
